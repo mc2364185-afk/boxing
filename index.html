@@ -24,6 +24,7 @@ button,select{flex:1;min-height:44px;border:0;border-radius:8px;background:var(-
 small{display:block;color:var(--mute)}
 #game{display:none;transform:none}
 #quit,.fight #canvas{display:none}
+.fight video{inset:auto;top:140px;right:8px;width:72px;height:96px;z-index:6}
 .fight #stage{position:fixed;inset:0;height:100%;z-index:5}
 .fight #game{display:block}
 .fight #quit{display:block;position:absolute;right:8px;bottom:12px;padding:0 20px;z-index:6}
@@ -32,7 +33,7 @@ small{display:block;color:var(--mute)}
 </head>
 <body>
 <div id="stage"><video id="video" playsinline muted></video><canvas id="canvas"></canvas><canvas id="game"></canvas><button id="quit">ออก</button></div>
-<button id="fight">ชกกับคู่ต่อสู้ (v8)</button>
+<button id="fight">ชกกับคู่ต่อสู้ (v9)</button>
 <div id="status" role="status">Press Start camera</div>
 <div class="bar">
 <button id="start">Start camera</button>
@@ -47,7 +48,7 @@ small{display:block;color:var(--mute)}
 <div class="arm">Left punches<b id="lCount">0</b></div>
 <div class="arm r">Right punches<b id="rCount">0</b></div>
 </div>
-<div class="bar"><button id="reset">Reset (v7)</button><button id="round">20s round</button><button id="copy">Copy data (v7)</button><select hidden id="sens" aria-label="Sensitivity"><option value="1">Normal</option><option value="0.7">More sensitive</option><option value="1.3">Less sensitive</option></select></div>
+<div class="bar"><button id="reset">Reset (v9)</button><button id="round">20s round</button><button id="copy">Copy data (v7)</button><select hidden id="sens" aria-label="Sensitivity"><option value="1">Normal</option><option value="0.7">More sensitive</option><option value="1.3">Less sensitive</option></select></div>
 <div class="info">
 <div><small>Coverage</small><span id="coverage">–</span></div>
 <div><small>Landmark visibility</small><span id="conf">–</span></div>
@@ -341,30 +342,77 @@ function text(t,x,y,size,c='#fff'){
   g.font=`900 ${size}px system-ui`;g.textAlign='center';g.lineWidth=size/8;
   g.strokeStyle='#10151f';g.strokeText(t,x,y);g.fillStyle=c;g.fillText(t,x,y);
 }
+function shade(x0,y0,x1,y1,c){const q=g.createLinearGradient(x0,y0,x1,y1);q.addColorStop(0,c[0]);q.addColorStop(1,c[1]);return q}
+function poly(pts,c){g.beginPath();pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fillStyle=c;g.fill()}
+function limb(x0,y0,x1,y1,w,c){
+  g.lineCap='round';g.strokeStyle=c[1];g.lineWidth=w;g.beginPath();g.moveTo(x0,y0);g.lineTo(x1,y1);g.stroke();
+  g.strokeStyle=c[0];g.lineWidth=w*.6;g.stroke();
+}
+function glove(x,y,r,c){
+  const q=g.createRadialGradient(x-r*.4,y-r*.4,r*.1,x,y,r*1.3);q.addColorStop(0,c[0]);q.addColorStop(1,c[1]);
+  oval(x,y,r,r*1.05,q);g.fillStyle='#eee';g.fillRect(x-r*.6,y+r*.85,r*1.2,r*.4);
+}
+function burst(x,y,r){poly([...Array(16)].map((_,i)=>[x+Math.cos(i*Math.PI/8)*r*(i%2?.45:1),y+Math.sin(i*Math.PI/8)*r*(i%2?.45:1)]),'#ffe066cc')}
+function ring(W,H,fy,u){
+  g.fillStyle=shade(0,0,0,H,['#05070d','#232b40']);g.fillRect(0,0,W,H);
+  for(let i=0;i<120;i++)oval((i*67)%W,fy-u*4+(i*29)%(u*3.5),u*.22,u*.26,['#3a3346','#4a3b3b','#2f3b4a'][i%3]);
+  for(const x of[.15,.5,.85])poly([[W*x-u*.3,0],[W*x+u*.3,0],[W*x+u*2.5,fy],[W*x-u*2.5,fy]],'#fff1');
+  const back=fy+u*1.8;
+  poly([[W*.1,back],[W*.9,back],[W*1.3,H],[-W*.3,H]],shade(0,back,0,H,['#c9d3e3','#6f7d99']));
+  ['#d92d35','#f2f5fa','#2457c5'].forEach((c,i)=>{
+    const y=fy+u*(i*1.1-1.8);g.strokeStyle=c;g.lineWidth=u*.18;g.beginPath();
+    g.moveTo(0,y+u*1.5);g.lineTo(W*.1,y);g.lineTo(W*.9,y);g.lineTo(W,y+u*1.5);g.stroke();
+  });
+  g.fillStyle='#d92d35';g.fillRect(W*.1-u*.25,fy-u*2.3,u*.5,u*4.2);
+  g.fillStyle='#2457c5';g.fillRect(W*.9-u*.25,fy-u*2.3,u*.5,u*4.2);
+}
 function render(t){
   if(!G)return;
   const W=gc.width=gc.clientWidth,H=gc.height=gc.clientHeight,now=performance.now();
   const left=Math.max(0,60-(now-G.from)/1000);
   if(!G.end&&!left){G.end=now;G.result='หมดยก'}
-  const k=Math.max(0,1-(now-G.last)/300),dir=G.side?-1:1; // hit reaction
-  const down=G.end&&!G.hp?Math.min(1,(now-G.end)/700):0;
-  const u=Math.min(W,H*.6)/10;
-  g.save();
-  g.translate(W/2+Math.sin(now/600)*u*.6+dir*k*u*.7,H*.5+Math.sin(now/230)*u*.15);
-  g.translate(0,down*H*.3);g.rotate(down*1.4);
-  oval(-u*.9,u*3.9,u*.55,u*1.6,'#c98a63');oval(u*.9,u*3.9,u*.55,u*1.6,'#c98a63');
-  oval(0,u*.6,u*1.9,u*2.2,'#c98a63'); // torso
-  oval(0,u*2.4,u*1.7,u*.9,'#2457c5'); // trunks
-  const hx=dir*k*u,hy=-u*2.2-k*u*.3;
-  oval(hx,hy,u*1.15,u*1.3,k?'#ff8f7a':'#d99a72');
-  g.fillStyle='#10151f';
-  for(const x of[-.45,.45])g.fillRect(hx+x*u-u*.18,hy-u*.25,u*.36,k||down?u*.08:u*.25);
-  g.fillRect(hx-u*.4,hy+u*.55,u*.8,k?u*.35:u*.1);
+  const age=now-G.last,dir=G.side?-1:1;
+  const k=age>110?Math.max(0,1-(age-110)/320):0; // reaction starts when the glove lands
+  const down=G.end&&!G.hp?Math.min(1,(now-G.end)/900):0;
+  const u=Math.min(W,H*.6)/10,fy=H*.5;
+  ring(W,H,fy,u);
+  const cx=W/2+Math.sin(now/600)*u*.5+dir*k*u*.6,cy=fy+Math.sin(now/230)*u*.18;
+  oval(W/2,cy+u*5.6,u*2.8,u*.45,'#0006');
+  g.save();g.translate(cx,cy+down*u*4);g.rotate(down*1.45*dir);
+  const skin=['#f0bd92','#a8673f'],red=['#ff6b6b','#8d1119'];
   for(const x of[-1,1]){
-    const gy=down?u:-u*.7+Math.sin(now/300+x)*u*.2;
-    oval(x*u*1.9,gy+u*.9,u*.45,u*.9,'#c98a63');oval(x*u*1.45,gy,u*.9,u*1,'#d92d35');
+    limb(x*u*.8,u*2.6,x*u*1.25,u*4,u*.95,skin);limb(x*u*1.25,u*4,x*u*1.1,u*5.3,u*.65,skin);
+    oval(x*u*1.2,u*5.45,u*.55,u*.3,'#20242c');
+  }
+  poly([[-u*1.9,-u*1.1],[u*1.9,-u*1.1],[u*1.15,u*2],[-u*1.15,u*2]],shade(-u*2,0,u*2,0,skin));
+  oval(-u*.75,-u*.3,u*.8,u*.6,'#d59a70');oval(u*.75,-u*.3,u*.8,u*.6,'#d59a70');
+  poly([[-u*1.25,u*1.8],[u*1.25,u*1.8],[u*1.55,u*3.2],[0,u*2.8],[-u*1.55,u*3.2]],'#2457c5');
+  g.fillStyle='#ffe066';g.fillRect(-u*1.25,u*1.8,u*2.5,u*.3);
+  const hx=dir*k*u*1.1,hy=-u*2.2+k*u*.2;
+  limb(0,-u*.8,hx*.5,hy+u*.6,u*.9,skin);
+  g.save();g.translate(hx,hy);g.rotate(dir*k*.45);
+  oval(0,0,u,u*1.2,shade(-u,-u,u,u,skin));
+  oval(0,-u*.85,u*.95,u*.5,'#1d1612');
+  g.fillStyle='#10151f';
+  for(const x of[-.4,.4]){g.fillRect(x*u-u*.3,-u*.4,u*.6,u*.12);g.fillRect(x*u-u*.14,-u*.1,u*.28,k||down?u*.06:u*.2)}
+  g.fillRect(-u*.35,u*.6,u*.7,k?u*.3:u*.1);
+  g.restore();
+  for(const x of[-1,1]){
+    const gx=x*u*(down?2.4:.95+k*.6),gy=down?u*1.5:-u*.7+Math.sin(now/280+x)*u*.2+k*u*.8;
+    limb(x*u*1.75,-u*.8,x*u*2.3,u*.9,u*.95,skin);limb(x*u*2.3,u*.9,gx,gy+u*.4,u*.75,skin);
+    glove(gx,gy,u*.85,red);
   }
   g.restore();
+  if(k>.6)burst(cx+hx,cy+down*u*4+hy,u*1.5*k);
+  // your gloves: the one that punched flies to the opponent and returns
+  const p=age<260?Math.sin(Math.PI*age/260):0;
+  for(const i of[0,1]){
+    const x=i?1:-1,q=G.side===i?p:0;
+    const sx=W/2+x*W*.34,sy=H-u*1.6+Math.sin(now/300+i)*u*.15;
+    const gx=sx+(cx-sx)*q*.95,gy=sy+(cy-u*2-sy)*q;
+    limb(W/2+x*W*.55,H+u*2,gx,gy+u*.8,u*(2-q),skin);
+    glove(gx,gy,u*(1.7-q*.9),['#5aa0ff','#0f3b86']);
+  }
   g.fillStyle='#10151f';g.fillRect(12,12,W-24,26);
   g.fillStyle='#ff5a4f';g.fillRect(15,15,(W-30)*G.hp/100,20);
   text(Math.ceil(left),W/2,90,48);text(`คะแนน ${G.score}`,W/2,130,26);
