@@ -40,7 +40,7 @@ small{display:block;color:var(--mute)}
 <div class="arm">Left punches<b id="lCount">0</b></div>
 <div class="arm r">Right punches<b id="rCount">0</b></div>
 </div>
-<div class="bar"><button id="reset">Reset count (v2)</button></div>
+<div class="bar"><button id="reset">Reset count (v3)</button><select id="sens" aria-label="Sensitivity"><option value="1">Normal</option><option value="0.7">More sensitive</option><option value="1.3">Less sensitive</option></select></div>
 <div class="info">
 <div><small>Coverage</small><span id="coverage">–</span></div>
 <div><small>Landmark visibility</small><span id="conf">–</span></div>
@@ -186,18 +186,24 @@ function countPunch(k,p,w,s,e,h,now){
   const a=punch[k];
   if(![s,e,h].every(i=>(p[i].visibility??0)>.5)){a.h=[];a.ready=true;return}
   const f={t:now,elbow:angle(w[s],w[e],w[h]),rel:sub(w[h],w[s])};
+  f.fwd=-f.rel.z; // metres the wrist is nearer the camera than the shoulder (estimated)
+  const k2=Number($('sens').value);
   const last=a.h.at(-1);
   f.speed=last?len(sub(f.rel,last.rel))/((now-last.t)/1000):0;
   a.h=a.h.filter(x=>now-x.t<450);a.h.push(f);
   if(a.ready){
     const low=Math.min(...a.h.map(x=>x.elbow));
     const fast=Math.max(...a.h.map(x=>x.speed));
-    if(f.elbow>130&&f.elbow-low>35&&fast>1&&f.rel.y<.25){
-      a.n++;a.ready=false;a.peak=f.elbow;$(k?'rCount':'lCount').textContent=a.n;
+    const side=f.elbow>130&&f.elbow-low>35*k2&&fast>k2; // punch seen from an angle
+    const front=f.fwd>.25*k2&&f.fwd-Math.min(...a.h.map(x=>x.fwd))>.16*k2&&fast>.8*k2; // punch toward camera
+    if((side||front)&&f.rel.y<.25){
+      a.n++;a.ready=false;a.front=front&&!side;a.peak=a.front?f.fwd:f.elbow;
+      $(k?'rCount':'lCount').textContent=a.n;
     }
   }else{
-    a.peak=Math.max(a.peak,f.elbow);
-    if(f.elbow<a.peak-25){a.ready=true;a.h=[f]}
+    const v=a.front?f.fwd:f.elbow;
+    a.peak=Math.max(a.peak,v);
+    if(v<a.peak-(a.front?.1:25)){a.ready=true;a.h=[f]}
   }
 }
 $('reset').onclick=()=>punch.forEach((a,k)=>{a.n=0;$(k?'rCount':'lCount').textContent=0});
