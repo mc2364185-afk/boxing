@@ -36,6 +36,11 @@ small{display:block;color:var(--mute)}
 <div class="arm">Your left arm<b id="lState">–</b><small id="lData"></small></div>
 <div class="arm r">Your right arm<b id="rState">–</b><small id="rData"></small></div>
 </div>
+<div class="arms">
+<div class="arm">Left punches<b id="lCount">0</b></div>
+<div class="arm r">Right punches<b id="rCount">0</b></div>
+</div>
+<div class="bar"><button id="reset">Reset count (v2)</button></div>
 <div class="info">
 <div><small>Coverage</small><span id="coverage">–</span></div>
 <div><small>Landmark visibility</small><span id="conf">–</span></div>
@@ -97,7 +102,7 @@ async function start(){
   try{
     status('Requesting camera…');
     stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{
-      facingMode:{ideal:facing},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}}});
+      facingMode:{ideal:facing},width:{ideal:480},height:{ideal:360},frameRate:{ideal:30}}});
     video.srcObject=stream;await video.play();
     const actual=stream.getVideoTracks()[0].getSettings().facingMode||facing;
     video.classList.toggle('mirror',actual==='user');
@@ -174,8 +179,31 @@ function arm(p,w,s,e,h,now,old){
   return{state,rel,t:now,data:`Elbow ${elbow.toFixed(0)}°, wrist ${speed.toFixed(1)} m/s (est.)`};
 }
 
+// Punch = elbow opens quickly from a bent position while the hand is up.
+// Uses unsmoothed points, because smoothing hides fast punches.
+const punch=[{h:[],ready:true,n:0,peak:0},{h:[],ready:true,n:0,peak:0}];
+function countPunch(k,p,w,s,e,h,now){
+  const a=punch[k];
+  if(![s,e,h].every(i=>(p[i].visibility??0)>.5)){a.h=[];a.ready=true;return}
+  const f={t:now,elbow:angle(w[s],w[e],w[h]),rel:sub(w[h],w[s])};
+  const last=a.h.at(-1);
+  f.speed=last?len(sub(f.rel,last.rel))/((now-last.t)/1000):0;
+  a.h=a.h.filter(x=>now-x.t<450);a.h.push(f);
+  if(a.ready){
+    const low=Math.min(...a.h.map(x=>x.elbow));
+    const fast=Math.max(...a.h.map(x=>x.speed));
+    if(f.elbow>130&&f.elbow-low>35&&fast>1&&f.rel.y<.25){
+      a.n++;a.ready=false;a.peak=f.elbow;$(k?'rCount':'lCount').textContent=a.n;
+    }
+  }else{
+    a.peak=Math.max(a.peak,f.elbow);
+    if(f.elbow<a.peak-25){a.ready=true;a.h=[f]}
+  }
+}
+$('reset').onclick=()=>punch.forEach((a,k)=>{a.n=0;$(k?'rCount':'lCount').textContent=0});
+
 function lost(){
-  filters=[];prev=null;
+  filters=[];prev=null;punch.forEach(a=>{a.h=[];a.ready=true});
   for(const id of ['lState','rState','coverage','conf','position','posture','movement'])$(id).textContent='–';
   $('lData').textContent=$('rData').textContent='';
 }
@@ -235,6 +263,9 @@ function loop(){
       if(result.landmarks.length){
         const p=smooth(result.landmarks[0],0,.8,now);
         const w=smooth(result.worldLandmarks[0],1,.5,now);
+        const raw=result.landmarks[0],rawW=result.worldLandmarks[0];
+        countPunch(0,raw,rawW,11,13,15,now);
+        countPunch(1,raw,rawW,12,14,16,now);
         draw(p);analyse(p,w,now);
       }else{
         ctx.clearRect(0,0,canvas.width,canvas.height);
