@@ -22,10 +22,17 @@ button,select{flex:1;min-height:44px;border:0;border-radius:8px;background:var(-
 .arm b{display:block;font-size:20px}
 .info div{background:var(--panel);padding:8px}
 small{display:block;color:var(--mute)}
+#game{display:none;transform:none}
+#quit,.fight #canvas{display:none}
+.fight #stage{position:fixed;inset:0;height:100%;z-index:5}
+.fight #game{display:block}
+.fight #quit{display:block;position:absolute;right:8px;bottom:12px;padding:0 20px;z-index:6}
+#fight{width:calc(100% - 16px);margin:8px;background:#ff5a4f;color:#10151f;font-weight:700;font-size:20px}
 </style>
 </head>
 <body>
-<div id="stage"><video id="video" playsinline muted></video><canvas id="canvas"></canvas></div>
+<div id="stage"><video id="video" playsinline muted></video><canvas id="canvas"></canvas><canvas id="game"></canvas><button id="quit">ออก</button></div>
+<button id="fight">ชกกับคู่ต่อสู้ (v8)</button>
 <div id="status" role="status">Press Start camera</div>
 <div class="bar">
 <button id="start">Start camera</button>
@@ -218,7 +225,7 @@ function countPunch(k,p,w,s,e,h,now){
   a.h=a.h.filter(x=>now-x.t<450);a.h.push(f);
   // Tuned on recorded punches: the wrist rises above the shoulder while the depth estimate falls.
   if(a.ready){
-    if(f.rel.y<-.10&&f.fwd<.12&&(k?f.rel.x:-f.rel.x)>.03){a.n++;a.ready=false;$(k?'rCount':'lCount').textContent=a.n}
+    if(f.rel.y<-.10&&f.fwd<.12&&(k?f.rel.x:-f.rel.x)>.03){a.n++;a.ready=false;$(k?'rCount':'lCount').textContent=a.n;hit(k)}
   }else if(f.rel.y>-.06)a.ready=true;
 }
 $('reset').onclick=()=>{roundFrom=roundTo=0;$('round').textContent='20s round';punch.forEach((a,k)=>{a.n=0;$(k?'rCount':'lCount').textContent=0})};
@@ -312,6 +319,63 @@ $('flip').onclick=()=>{
   if(running){stop();start()}
 };
 $('model').onchange=()=>{if(running){stop();start()}};
+const gc=$('game'),g=gc.getContext('2d');
+let G=null;
+$('fight').onclick=async()=>{
+  if(!running)await start();
+  if(!running)return;
+  $('reset').onclick();document.body.classList.add('fight');newRound();requestAnimationFrame(render);
+};
+$('quit').onclick=()=>{G=null;document.body.classList.remove('fight')};
+function newRound(){G={from:performance.now()+7000,hp:100,score:0,combo:0,last:0,side:0,end:0,result:''}}
+function hit(k){
+  const t=performance.now();
+  if(!G||G.end||t<G.from)return;
+  G.combo=t-G.last<1500?G.combo+1:1;G.last=t;G.side=k;
+  G.hp=Math.max(0,G.hp-8);G.score+=100+(G.combo-1)*20;
+  navigator.vibrate?.(60);
+  if(!G.hp){G.end=t;G.result='น็อค!';G.score+=1000}
+}
+function oval(x,y,rx,ry,c){g.fillStyle=c;g.beginPath();g.ellipse(x,y,rx,ry,0,0,7);g.fill();g.lineWidth=3;g.strokeStyle='#10151f';g.stroke()}
+function text(t,x,y,size,c='#fff'){
+  g.font=`900 ${size}px system-ui`;g.textAlign='center';g.lineWidth=size/8;
+  g.strokeStyle='#10151f';g.strokeText(t,x,y);g.fillStyle=c;g.fillText(t,x,y);
+}
+function render(t){
+  if(!G)return;
+  const W=gc.width=gc.clientWidth,H=gc.height=gc.clientHeight,now=performance.now();
+  const left=Math.max(0,60-(now-G.from)/1000);
+  if(!G.end&&!left){G.end=now;G.result='หมดยก'}
+  const k=Math.max(0,1-(now-G.last)/300),dir=G.side?-1:1; // hit reaction
+  const down=G.end&&!G.hp?Math.min(1,(now-G.end)/700):0;
+  const u=Math.min(W,H*.6)/10;
+  g.save();
+  g.translate(W/2+Math.sin(now/600)*u*.6+dir*k*u*.7,H*.5+Math.sin(now/230)*u*.15);
+  g.translate(0,down*H*.3);g.rotate(down*1.4);
+  oval(-u*.9,u*3.9,u*.55,u*1.6,'#c98a63');oval(u*.9,u*3.9,u*.55,u*1.6,'#c98a63');
+  oval(0,u*.6,u*1.9,u*2.2,'#c98a63'); // torso
+  oval(0,u*2.4,u*1.7,u*.9,'#2457c5'); // trunks
+  const hx=dir*k*u,hy=-u*2.2-k*u*.3;
+  oval(hx,hy,u*1.15,u*1.3,k?'#ff8f7a':'#d99a72');
+  g.fillStyle='#10151f';
+  for(const x of[-.45,.45])g.fillRect(hx+x*u-u*.18,hy-u*.25,u*.36,k||down?u*.08:u*.25);
+  g.fillRect(hx-u*.4,hy+u*.55,u*.8,k?u*.35:u*.1);
+  for(const x of[-1,1]){
+    const gy=down?u:-u*.7+Math.sin(now/300+x)*u*.2;
+    oval(x*u*1.9,gy+u*.9,u*.45,u*.9,'#c98a63');oval(x*u*1.45,gy,u*.9,u*1,'#d92d35');
+  }
+  g.restore();
+  g.fillStyle='#10151f';g.fillRect(12,12,W-24,26);
+  g.fillStyle='#ff5a4f';g.fillRect(15,15,(W-30)*G.hp/100,20);
+  text(Math.ceil(left),W/2,90,48);text(`คะแนน ${G.score}`,W/2,130,26);
+  if(k&&!G.end)text(G.combo>1?`คอมโบ ${G.combo}`:'โดน!',W/2+dir*u*-2.5,H*.28,36,'#ffe066');
+  if(now<G.from)text(Math.ceil((G.from-now)/1000),W/2,H/2,120,'#ffe066');
+  if(G.end){
+    text(G.result,W/2,H*.3,72,'#ffe066');
+    if(now-G.end>6000)newRound();else text('รอสักครู่ เริ่มยกใหม่',W/2,H*.3+44,22);
+  }
+  requestAnimationFrame(render);
+}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&running)stop('Paused. Press Start to resume.')});
 </script>
 </body>
