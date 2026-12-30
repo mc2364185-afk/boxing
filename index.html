@@ -40,7 +40,7 @@ small{display:block;color:var(--mute)}
 <div class="arm">Left punches<b id="lCount">0</b></div>
 <div class="arm r">Right punches<b id="rCount">0</b></div>
 </div>
-<div class="bar"><button id="reset">Reset (v4)</button><button id="round">20s round</button><select id="sens" aria-label="Sensitivity"><option value="1">Normal</option><option value="0.7">More sensitive</option><option value="1.3">Less sensitive</option></select></div>
+<div class="bar"><button id="reset">Reset (v4)</button><button id="round">20s round</button><button id="copy">Copy data (v5)</button><select id="sens" aria-label="Sensitivity"><option value="1">Normal</option><option value="0.7">More sensitive</option><option value="1.3">Less sensitive</option></select></div>
 <div class="info">
 <div><small>Coverage</small><span id="coverage">–</span></div>
 <div><small>Landmark visibility</small><span id="conf">–</span></div>
@@ -186,7 +186,7 @@ const punch=[{h:[],ready:true,n:0,peak:0},{h:[],ready:true,n:0,peak:0}];
 let roundFrom=0,roundTo=0;
 $('round').onclick=()=>{
   if(!running){status('Press Start camera first.',true);return}
-  $('reset').onclick();roundFrom=performance.now()+5000;roundTo=roundFrom+20000;
+  $('reset').onclick();log=[];$('copy').textContent='Copy data (v5)';roundFrom=performance.now()+5000;roundTo=roundFrom+20000;
 };
 setInterval(()=>{
   if(!roundTo)return;
@@ -194,8 +194,20 @@ setInterval(()=>{
   $('round').textContent=t<roundFrom?`Ready ${Math.ceil((roundFrom-t)/1000)}`:t<roundTo?`Go ${Math.ceil((roundTo-t)/1000)}`:'Done. Again?';
   if(t>=roundFrom&&t<roundFrom+200)navigator.vibrate?.(150);
 },200);
+let log=[];
+$('copy').onclick=async()=>{
+  if(!log.length){status('No data yet. Run a 20s round first.',true);return}
+  const text='t,arm,elbow,fwd,dx,dy,vis sens='+$('sens').value+' L='+$('lCount').textContent+' R='+$('rCount').textContent+'\n'+log.join('\n');
+  try{await navigator.clipboard.writeText(text);$('copy').textContent='Copied'}
+  catch{status('Copy failed. Tap Copy again.',true)}
+};
+function record(k,p,w,s,e,h,now){
+  const r=sub(w[h],w[s]),vis=Math.min(...[s,e,h].map(i=>p[i].visibility??0));
+  log.push([((now-roundFrom)/1000).toFixed(2),k?'R':'L',angle(w[s],w[e],w[h]).toFixed(0),(-r.z*100).toFixed(0),(r.x*100).toFixed(0),(r.y*100).toFixed(0),vis.toFixed(1)].join(','));
+}
 function countPunch(k,p,w,s,e,h,now){
   if(roundTo&&(now<roundFrom||now>roundTo))return;
+  if(roundTo)record(k,p,w,s,e,h,now);
   const a=punch[k];
   if(![s,e,h].every(i=>(p[i].visibility??0)>.5)){a.h=[];a.ready=true;return}
   const f={t:now,elbow:angle(w[s],w[e],w[h]),rel:sub(w[h],w[s])};
