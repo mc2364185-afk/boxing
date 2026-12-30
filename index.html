@@ -40,7 +40,7 @@ small{display:block;color:var(--mute)}
 <div class="arm">Left punches<b id="lCount">0</b></div>
 <div class="arm r">Right punches<b id="rCount">0</b></div>
 </div>
-<div class="bar"><button id="reset">Reset (v6)</button><button id="round">20s round</button><button id="copy">Copy data (v6)</button><select hidden id="sens" aria-label="Sensitivity"><option value="1">Normal</option><option value="0.7">More sensitive</option><option value="1.3">Less sensitive</option></select></div>
+<div class="bar"><button id="reset">Reset (v7)</button><button id="round">20s round</button><button id="copy">Copy data (v7)</button><select hidden id="sens" aria-label="Sensitivity"><option value="1">Normal</option><option value="0.7">More sensitive</option><option value="1.3">Less sensitive</option></select></div>
 <div class="info">
 <div><small>Coverage</small><span id="coverage">–</span></div>
 <div><small>Landmark visibility</small><span id="conf">–</span></div>
@@ -186,7 +186,7 @@ const punch=[{h:[],ready:true,n:0,peak:0},{h:[],ready:true,n:0,peak:0}];
 let roundFrom=0,roundTo=0;
 $('round').onclick=()=>{
   if(!running){status('Press Start camera first.',true);return}
-  $('reset').onclick();log=[];$('copy').textContent='Copy data (v6)';roundFrom=performance.now()+5000;roundTo=roundFrom+20000;
+  $('reset').onclick();log=[];$('copy').textContent='Copy data (v7)';roundFrom=performance.now()+5000;roundTo=roundFrom+20000;
 };
 setInterval(()=>{
   if(!roundTo)return;
@@ -218,7 +218,7 @@ function countPunch(k,p,w,s,e,h,now){
   a.h=a.h.filter(x=>now-x.t<450);a.h.push(f);
   // Tuned on recorded punches: the wrist rises above the shoulder while the depth estimate falls.
   if(a.ready){
-    if(f.rel.y<-.10&&f.fwd<.12){a.n++;a.ready=false;$(k?'rCount':'lCount').textContent=a.n}
+    if(f.rel.y<-.10&&f.fwd<.12&&(k?f.rel.x:-f.rel.x)>.03){a.n++;a.ready=false;$(k?'rCount':'lCount').textContent=a.n}
   }else if(f.rel.y>-.06)a.ready=true;
 }
 $('reset').onclick=()=>{roundFrom=roundTo=0;$('round').textContent='20s round';punch.forEach((a,k)=>{a.n=0;$(k?'rCount':'lCount').textContent=0})};
