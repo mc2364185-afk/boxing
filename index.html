@@ -40,7 +40,7 @@ small{display:block;color:var(--mute)}
 <div class="arm">Left punches<b id="lCount">0</b></div>
 <div class="arm r">Right punches<b id="rCount">0</b></div>
 </div>
-<div class="bar"><button id="reset">Reset count (v3)</button><select id="sens" aria-label="Sensitivity"><option value="1">Normal</option><option value="0.7">More sensitive</option><option value="1.3">Less sensitive</option></select></div>
+<div class="bar"><button id="reset">Reset (v4)</button><button id="round">20s round</button><select id="sens" aria-label="Sensitivity"><option value="1">Normal</option><option value="0.7">More sensitive</option><option value="1.3">Less sensitive</option></select></div>
 <div class="info">
 <div><small>Coverage</small><span id="coverage">–</span></div>
 <div><small>Landmark visibility</small><span id="conf">–</span></div>
@@ -182,7 +182,20 @@ function arm(p,w,s,e,h,now,old){
 // Punch = elbow opens quickly from a bent position while the hand is up.
 // Uses unsmoothed points, because smoothing hides fast punches.
 const punch=[{h:[],ready:true,n:0,peak:0},{h:[],ready:true,n:0,peak:0}];
+// Timed round: 5 s to get ready, count for 20 s, then freeze so walking back adds nothing.
+let roundFrom=0,roundTo=0;
+$('round').onclick=()=>{
+  if(!running){status('Press Start camera first.',true);return}
+  $('reset').onclick();roundFrom=performance.now()+5000;roundTo=roundFrom+20000;
+};
+setInterval(()=>{
+  if(!roundTo)return;
+  const t=performance.now();
+  $('round').textContent=t<roundFrom?`Ready ${Math.ceil((roundFrom-t)/1000)}`:t<roundTo?`Go ${Math.ceil((roundTo-t)/1000)}`:'Done. Again?';
+  if(t>=roundFrom&&t<roundFrom+200)navigator.vibrate?.(150);
+},200);
 function countPunch(k,p,w,s,e,h,now){
+  if(roundTo&&(now<roundFrom||now>roundTo))return;
   const a=punch[k];
   if(![s,e,h].every(i=>(p[i].visibility??0)>.5)){a.h=[];a.ready=true;return}
   const f={t:now,elbow:angle(w[s],w[e],w[h]),rel:sub(w[h],w[s])};
@@ -206,7 +219,7 @@ function countPunch(k,p,w,s,e,h,now){
     if(v<a.peak-(a.front?.1:25)){a.ready=true;a.h=[f]}
   }
 }
-$('reset').onclick=()=>punch.forEach((a,k)=>{a.n=0;$(k?'rCount':'lCount').textContent=0});
+$('reset').onclick=()=>{roundFrom=roundTo=0;$('round').textContent='20s round';punch.forEach((a,k)=>{a.n=0;$(k?'rCount':'lCount').textContent=0})};
 
 function lost(){
   filters=[];prev=null;punch.forEach(a=>{a.h=[];a.ready=true});
