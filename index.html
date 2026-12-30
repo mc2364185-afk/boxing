@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Boxing body tracker</title>
+<style>
+:root{--bg:#10151f;--panel:#1b2332;--ink:#f2f5fa;--mute:#9aa7bd;--red:#ff5a4f;--blue:#3fb6ff;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#stage{position:relative;height:62vh;background:#000}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.mirror{transform:scaleX(-1)}
+#status{padding:10px 12px;font-weight:700;background:var(--panel)}
+#status.bad{color:var(--red)}
+.bar{display:flex;gap:8px;padding:8px}
+button,select{flex:1;min-height:44px;border:0;border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
+#start{background:var(--ink);color:var(--bg);font-weight:700}
+.arms,.info{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 8px 8px}
+.arm{border-top:4px solid var(--blue);background:var(--panel);padding:8px}
+.arm.r{border-color:var(--red)}
+.arm b{display:block;font-size:20px}
+.info div{background:var(--panel);padding:8px}
+small{display:block;color:var(--mute)}
+</style>
+</head>
+<body>
+<div id="stage"><video id="video" playsinline muted></video><canvas id="canvas"></canvas></div>
+<div id="status" role="status">Press Start camera</div>
+<div class="bar">
+<button id="start">Start camera</button>
+<button id="flip">Use back camera</button>
+<select id="model" aria-label="Model"><option value="lite">Lite (fastest)</option><option value="full">Full</option><option value="heavy">Heavy (slow)</option></select>
+</div>
+<div class="arms">
+<div class="arm">Your left arm<b id="lState">–</b><small id="lData"></small></div>
+<div class="arm r">Your right arm<b id="rState">–</b><small id="rData"></small></div>
+</div>
+<div class="info">
+<div><small>Coverage</small><span id="coverage">–</span></div>
+<div><small>Landmark visibility</small><span id="conf">–</span></div>
+<div><small>Position in view</small><span id="position">–</span></div>
+<div><small>Posture</small><span id="posture">–</span></div>
+<div><small>Movement</small><span id="movement">–</span></div>
+<div><small>Performance</small><span id="perf">–</span></div>
+</div>
+<script type="module">
+const VERSION='0.10.14';
+const CDN=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}`;
+const $=id=>document.getElementById(id);
+const video=$('video'),canvas=$('canvas'),ctx=canvas.getContext('2d');
+let lib,landmarker,loadedModel,stream,facing='user',running=false,busy=false;
+let lastVideoTime=-1,lastUi=0,frames=0,fpsStart=0,fps=0,ms=0;
+let filters=[],prev=null,wake=null;
+
+function status(text,bad=false){$('status').textContent=text;$('status').classList.toggle('bad',bad)}
+
+async function loadModel(name){
+  if(landmarker&&loadedModel===name)return;
+  status('Loading pose model (first time needs a good connection)…');
+  lib??=await import(`${CDN}/vision_bundle.mjs`);
+  const files=await lib.FilesetResolver.forVisionTasks(`${CDN}/wasm`);
+  const make=delegate=>lib.PoseLandmarker.createFromOptions(files,{
+    baseOptions:{delegate,modelAssetPath:`https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${name}/float16/1/pose_landmarker_${name}.task`},
+    runningMode:'VIDEO',numPoses:1,
+    minPoseDetectionConfidence:.5,minPosePresenceConfidence:.5,minTrackingConfidence:.5});
+  landmarker?.close();landmarker=null;
+  try{landmarker=await make('GPU');landmarker.delegate='GPU'}
+  catch(e){console.warn(e);landmarker=await make('CPU');landmarker.delegate='CPU'}
+  loadedModel=name;
+}
+
+const cameraErrors={
+  NotAllowedError:'Camera permission denied. Tap the icon beside the address, allow Camera, then press Start.',
+  NotFoundError:'No camera found on this device.',
+  NotReadableError:'Camera is busy. Close other camera apps and try again.',
+  OverconstrainedError:'This camera is not available. Try switching cameras.',
+  SecurityError:'The browser blocked camera access for this page.'
+};
+
+function stop(message='Stopped',bad=false){
+  running=false;
+  stream?.getTracks().forEach(t=>t.stop());
+  stream=null;video.srcObject=null;
+  wake?.release().catch(()=>{});wake=null;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  lost();$('perf').textContent='–';
+  $('start').textContent='Start camera';
+  status(message,bad);
+}
+
+async function start(){
+  if(busy)return;
+  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
+    status('Camera unavailable. Open this page over HTTPS in Chrome, not inside another app.',true);return}
+  busy=true;$('start').disabled=$('flip').disabled=$('model').disabled=true;
+  try{
+    status('Requesting camera…');
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{
+      facingMode:{ideal:facing},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}}});
+    video.srcObject=stream;await video.play();
+    const actual=stream.getVideoTracks()[0].getSettings().facingMode||facing;
+    video.classList.toggle('mirror',actual==='user');
+    canvas.classList.toggle('mirror',actual==='user');
+    stream.getVideoTracks()[0].onended=()=>stop('Camera disconnected. Press Start again.',true);
+    await loadModel($('model').value);
+    if(!stream)return;
+    running=true;lastVideoTime=-1;frames=0;fpsStart=performance.now();lost();
+    $('start').textContent='Stop';
+    wake=await navigator.wakeLock?.request('screen').catch(()=>null);
+    requestAnimationFrame(loop);
+  }catch(e){
+    console.error(e);
+    stop(cameraErrors[e.name]||`Could not start: ${e.message}. Check your internet connection and reload.`,true);
+  }finally{
+    busy=false;$('start').disabled=$('flip').disabled=$('model').disabled=false;
+  }
+}
+
+// One Euro filter: steadies still joints, stays responsive on fast ones
+function oneEuro(minCut,beta){
+  let x,dx=0,t;
+  const alpha=(cut,dt)=>1/(1+1/(2*Math.PI*cut*dt));
+  return(v,now)=>{
+    if(x===undefined){x=v;t=now;return v}
+    const dt=Math.max((now-t)/1000,.001);t=now;
+    dx+=alpha(1,dt)*((v-x)/dt-dx);
+    x+=alpha(minCut+beta*Math.abs(dx),dt)*(v-x);
+    return x;
+  };
+}
+function smooth(points,set,beta,now){
+  const bank=filters[set]??=points.map(()=>[oneEuro(1.5,beta),oneEuro(1.5,beta),oneEuro(1.5,beta)]);
+  return points.map((p,i)=>({x:bank[i][0](p.x,now),y:bank[i][1](p.y,now),z:bank[i][2](p.z,now),v:p.visibility??0}));
+}
+
+const seen=p=>p.v>.5&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1;
+const sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});
+const len=a=>Math.hypot(a.x,a.y,a.z);
+const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2});
+function angle(a,b,c){
+  const u=sub(a,b),w=sub(c,b);
+  const cos=(u.x*w.x+u.y*w.y+u.z*w.z)/(len(u)*len(w)||1);
+  return Math.acos(Math.max(-1,Math.min(1,cos)))*180/Math.PI;
+}
+
+function draw(p){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const X=q=>q.x*canvas.width,Y=q=>q.y*canvas.height;
+  const color=i=>i<11?'#ffe066':i%2?'#3fb6ff':'#ff5a4f';
+  ctx.lineWidth=Math.max(3,canvas.width/160);
+  for(const {start:a,end:b} of lib.PoseLandmarker.POSE_CONNECTIONS){
+    if(!seen(p[a])||!seen(p[b]))continue;
+    ctx.strokeStyle=a%2===b%2?color(a):'#fff';
+    ctx.beginPath();ctx.moveTo(X(p[a]),Y(p[a]));ctx.lineTo(X(p[b]),Y(p[b]));ctx.stroke();
+  }
+  p.forEach((q,i)=>{
+    if(!seen(q))return;
+    ctx.fillStyle=color(i);ctx.beginPath();
+    ctx.arc(X(q),Y(q),i<11?canvas.width/220:canvas.width/110,0,7);ctx.fill();
+  });
+}
+
+function arm(p,w,s,e,h,now,old){
+  if(![s,e,h].every(i=>seen(p[i])))return{state:'Not visible',data:''};
+  const elbow=angle(w[s],w[e],w[h]);
+  const rel=sub(w[h],w[s]); // wrist relative to shoulder, metres (estimated)
+  const speed=old?.rel?len(sub(rel,old.rel))/((now-old.t)/1000):0;
+  let state='Relaxed';
+  if(elbow<100&&w[h].y<w[s].y+.1)state='Guard';
+  else if(elbow>150&&w[h].y<w[s].y+.25)state='Extended';
+  else if(elbow>150)state='Down';
+  if(speed>1.2)state=len(rel)>len(old.rel)?'Reaching out':'Moving';
+  return{state,rel,t:now,data:`Elbow ${elbow.toFixed(0)}°, wrist ${speed.toFixed(1)} m/s (est.)`};
+}
+
+function lost(){
+  filters=[];prev=null;
+  for(const id of ['lState','rState','coverage','conf','position','posture','movement'])$(id).textContent='–';
+  $('lData').textContent=$('rData').textContent='';
+}
+
+function analyse(p,w,now){
+  const left=arm(p,w,11,13,15,now,prev?.left),right=arm(p,w,12,14,16,now,prev?.right);
+  const vis=ids=>ids.every(i=>seen(p[i]));
+  const torso=vis([11,12,23,24]);
+  let position='Shoulders and hips needed',posture=position,movement=position,center=null;
+  if(torso){
+    const W=canvas.width,H=canvas.height;
+    const sh=mid(p[11],p[12]),hip=mid(p[23],p[24]);
+    const size=Math.hypot((sh.x-hip.x)*W,(sh.y-hip.y)*H)||1;
+    const screenX=video.classList.contains('mirror')?1-hip.x:hip.x;
+    position=(screenX<.38?'Left':screenX>.62?'Right':'Centre')+`, torso ${(size/H*100).toFixed(0)}% of frame`;
+    const lean=Math.atan2((sh.x-hip.x)*W,(hip.y-sh.y)*H)*180/Math.PI*(video.classList.contains('mirror')?-1:1);
+    posture=Math.abs(lean)<10?'Upright':`Leaning ${lean>0?'right':'left'} on screen ${Math.abs(lean).toFixed(0)}°`;
+    if(vis([25,26,27,28])){
+      const knee=(angle(w[23],w[25],w[27])+angle(w[24],w[26],w[28]))/2;
+      posture+=knee<150?', knees bent':', legs straight';
+    }
+    center={x:screenX*W,y:hip.y*H,size,t:now};
+    movement='Still';
+    if(prev?.center){
+      const dt=(now-prev.center.t)/1000,c=prev.center;
+      const vx=(center.x-c.x)/size/dt,vy=(center.y-c.y)/size/dt,grow=(size-c.size)/size/dt;
+      if(Math.abs(vx)>.35)movement=vx>0?'Moving right':'Moving left';
+      else if(Math.abs(vy)>.35)movement=vy>0?'Dropping':'Rising';
+      else if(Math.abs(grow)>.3)movement=grow>0?'Coming closer':'Moving away';
+    }
+  }
+  prev={left,right,center};
+  if(now-lastUi<150)return; // limit DOM updates
+  lastUi=now;
+  $('lState').textContent=left.state;$('lData').textContent=left.data;
+  $('rState').textContent=right.state;$('rData').textContent=right.data;
+  $('position').textContent=position;$('posture').textContent=posture;$('movement').textContent=movement;
+  const count=p.filter(seen).length;
+  const avg=p.reduce((n,q)=>n+q.v,0)/p.length;
+  $('conf').textContent=`${(avg*100).toFixed(0)}% average, ${count}/33 visible`;
+  const full=vis([0,11,12,23,24,25,26,27,28]);
+  $('coverage').textContent=full?'Full body':torso?'Upper body and hips':'Partial';
+  status(full?'Tracking your full body':'Tracking partially. Step back to show your whole body.');
+}
+
+function loop(){
+  if(!running)return;
+  if(video.readyState>=2&&video.currentTime!==lastVideoTime){
+    lastVideoTime=video.currentTime;
+    if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){
+      canvas.width=video.videoWidth;canvas.height=video.videoHeight;lost();
+    }
+    try{
+      const now=performance.now();
+      const result=landmarker.detectForVideo(video,now);
+      ms=performance.now()-now;
+      if(result.landmarks.length){
+        const p=smooth(result.landmarks[0],0,.8,now);
+        const w=smooth(result.worldLandmarks[0],1,.5,now);
+        draw(p);analyse(p,w,now);
+      }else{
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        lost();status('No person detected. Check lighting and step into view.',true);
+      }
+      frames++;
+      if(now-fpsStart>1000){
+        fps=frames*1000/(now-fpsStart);frames=0;fpsStart=now;
+        $('perf').textContent=`${fps.toFixed(0)} FPS, ${ms.toFixed(0)} ms, ${landmarker.delegate}`;
+      }
+    }catch(e){
+      console.error(e);landmarker=null;
+      stop(`Tracking failed: ${e.message}. Press Start to retry.`,true);return;
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+$('start').onclick=()=>running?stop():start();
+$('flip').onclick=()=>{
+  facing=facing==='user'?'environment':'user';
+  $('flip').textContent=facing==='user'?'Use back camera':'Use front camera';
+  if(running){stop();start()}
+};
+$('model').onchange=()=>{if(running){stop();start()}};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&running)stop('Paused. Press Start to resume.')});
+</script>
+</body>
+</html>
